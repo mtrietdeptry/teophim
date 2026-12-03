@@ -20,8 +20,7 @@ async function getMovieMeta(type, imdbId) {
         const meta = res.data.meta;
         return {
             name: meta.name,
-            aliases: meta.aliases || [],
-            year: meta.year ? parseInt(meta.year) : null
+            aliases: meta.aliases || []
         };
     } catch (e) {
         return null;
@@ -36,14 +35,13 @@ builder.defineStreamHandler(async ({ type, id }) => {
         const meta = await getMovieMeta(type, imdbId);
         if (!meta || !meta.name) return { streams: [] };
 
-        // Tạo danh sách từ khóa tìm kiếm (bao gồm cả tên chính và tên phụ tiếng Việt nếu có)
-        const keywords = [meta.name, ...meta.aliases].slice(0, 3);
+        // Ghép danh sách từ khóa gồm tên chính và tên phụ tiếng Việt (nếu có)
+        const keywords = [meta.name, ...meta.aliases].slice(0, 4);
         let matchedMovie = null;
 
         for (const kw of keywords) {
-            const searchRes = await axios.get("https://nguonc.com", {
-                params: { keyword: kw }
-            });
+            const searchUrl = "https://nguonc.com" + encodeURIComponent(kw);
+            const searchRes = await axios.get(searchUrl);
             const items = searchRes.data?.items || [];
             if (items.length > 0) {
                 matchedMovie = items[0];
@@ -53,8 +51,9 @@ builder.defineStreamHandler(async ({ type, id }) => {
 
         if (!matchedMovie) return { streams: [] };
 
-        // Lấy chi tiết phim và link phát m3u8 từ NguonC (nguồn của TeoPhim)
-        const detailRes = await axios.get("https://nguonc.com" + matchedMovie.slug);
+        // Lấy chi tiết phim và link phát m3u8 từ NguonC
+        const detailUrl = "https://nguonc.com" + matchedMovie.slug;
+        const detailRes = await axios.get(detailUrl);
         const episodesData = detailRes.data?.movie?.episodes || [];
 
         for (const server of episodesData) {
@@ -74,7 +73,7 @@ builder.defineStreamHandler(async ({ type, id }) => {
             if (targetEp && targetEp.m3u8) {
                 streams.push({
                     name: "TeoPhim\n" + serverName,
-                    title: matchedMovie.name + " (" + matchedMovie.original_name + ")\nTập: " + targetEp.name + " | " + serverName,
+                    title: matchedMovie.name + "\nTập: " + targetEp.name + " | " + serverName,
                     url: targetEp.m3u8
                 });
             }
