@@ -1,87 +1,47 @@
-const { addonBuilder, serveHTTP } = require("stremio-addon-sdk");
-const axios = require("axios");
-
-const manifest = {
-    id: "org.teophim.stremio.addon",
-    version: "1.1.0",
-    name: "TeoPhim Addon",
-    description: "Xem phim Việt, Vietsub & Thuyết minh từ nguồn TeoPhim",
-    resources: ["stream"],
-    types: ["movie", "series"],
-    catalogs: [],
-    idPrefixes: ["tt"]
-};
-
-const builder = new addonBuilder(manifest);
-
-async function getMovieMeta(type, imdbId) {
-    try {
-        const res = await axios.get("https://strem.io" + type + "/" + imdbId + ".json");
-        const meta = res.data.meta;
-        return {
-            name: meta.name,
-            aliases: meta.aliases || []
-        };
-    } catch (e) {
-        return null;
-    }
-}
-
-builder.defineStreamHandler(async ({ type, id }) => {
-    const [imdbId, season, episode] = id.split(":");
-    const streams = [];
-
-    try {
-        const meta = await getMovieMeta(type, imdbId);
-        if (!meta || !meta.name) return { streams: [] };
-
-        // Ghép danh sách từ khóa gồm tên chính và tên phụ tiếng Việt (nếu có)
-        const keywords = [meta.name, ...meta.aliases].slice(0, 4);
-        let matchedMovie = null;
-
-        for (const kw of keywords) {
-            const searchUrl = "https://nguonc.com" + encodeURIComponent(kw);
-            const searchRes = await axios.get(searchUrl);
-            const items = searchRes.data?.items || [];
-            if (items.length > 0) {
-                matchedMovie = items[0];
-                break;
-            }
+title: items[0].name + "\nTập: " + targetEp.name + " | " + serverName,
+                                url: targetEp.m3u8
+                            });
+                        }
+                    }
+                    if (streams.length > 0) break;
+                }
+            } catch (err) {}
         }
 
-        if (!matchedMovie) return { streams: [] };
+        // Tìm bổ sung trên KKPhim nếu chưa có link
+        if (streams.length === 0) {
+            for (const kw of keywords) {
+                try {
+                    const searchUrl = KKPHIM_API + "/v1/api/tim-kiem?keyword=" + encodeURIComponent(kw) + "&limit=5";
+                    const searchRes = await axios.get(searchUrl, { timeout: 6000 });
+                    const items = searchRes.data?.data?.items || [];
+                    if (items.length > 0) {
+                        const detailRes = await axios.get(KKPHIM_API + "/phim/" + items[0].slug, { timeout: 6000 });
+                        const episodesData = detailRes.data?.episodes || [];
+                        for (const server of episodesData) {
+                            const serverName = server.server_name || "Server 2";
+                            const serverItems = server.server_data || [];
+                            const targetEp = type === "movie"
+                                ? serverItems[0]
+                                : serverItems.find(ep => parseInt(ep.name.replace(/\D/g, "")) === parseInt(episode));
 
-        // Lấy chi tiết phim và link phát m3u8 từ NguonC
-        const detailUrl = "https://nguonc.com" + matchedMovie.slug;
-        const detailRes = await axios.get(detailUrl);
-        const episodesData = detailRes.data?.movie?.episodes || [];
-
-        for (const server of episodesData) {
-            const serverName = server.server_name || "TeoPhim Server";
-            const serverItems = server.items || [];
-
-            let targetEp = null;
-            if (type === "movie") {
-                targetEp = serverItems[0];
-            } else {
-                targetEp = serverItems.find(ep => {
-                    const epNum = parseInt(ep.name.replace(/\D/g, ""));
-                    return epNum === parseInt(episode);
-                });
-            }
-
-            if (targetEp && targetEp.m3u8) {
-                streams.push({
-                    name: "TeoPhim\n" + serverName,
-                    title: matchedMovie.name + "\nTập: " + targetEp.name + " | " + serverName,
-                    url: targetEp.m3u8
-                });
+                            if (targetEp && targetEp.link_m3u8) {
+                                streams.push({
+                                    name: "TeoPhim\n" + serverName,
+                                    title: items[0].name + "\nTập: " + targetEp.name + " | " + serverName,
+                                    url: targetEp.link_m3u8
+                                });
+                            }
+                        }
+                        if (streams.length > 0) break;
+                    }
+                } catch (err) {}
             }
         }
 
         return { streams };
     } catch (error) {
-        console.error("Lỗi TeoPhim:", error.message);
+        console.error("Lỗi Stream:", error.message);
         return { streams: [] };
     }
 });
